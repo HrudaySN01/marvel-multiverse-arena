@@ -252,9 +252,10 @@
           } catch { this.enabled = false; return false; }
         },
         roomRef(code) { return doc(this.db, 'artifacts', this.appId, 'public', 'data', 'rooms', code); },
+        profileRef(username) { return doc(this.db, 'artifacts', this.appId, 'public', 'data', 'profiles', username.toLowerCase()); },
         async saveRoom(room) {
           if (!this.enabled || !this.user || !room?.code) return false;
-          try { await setDoc(this.roomRef(room.code), room); return true; } catch { return false; }
+          try { await setDoc(this.roomRef(room.code), room, { merge: true }); return true; } catch { return false; }
         },
         async patchRoom(code, patch) {
           if (!this.enabled || !this.user || !code) return false;
@@ -269,9 +270,22 @@
           if (!this.enabled || !this.user || !code) return;
           this.unsub = onSnapshot(this.roomRef(code), s => { if (s.exists()) cb(s.data()); }, () => {});
         },
-        unsubscribe() { if (this.unsub) { this.unsub(); this.unsub = null; } }
+        unsubscribe() { if (this.unsub) { this.unsub(); this.unsub = null; } },
+        async saveProfile(profile) {
+          if (!this.enabled || !this.user || !profile?.username) return false;
+          try { await setDoc(this.profileRef(profile.username), profile, { merge: true }); return true; } catch { return false; }
+        },
+        async fetchProfile(username) {
+          if (!this.enabled || !this.user || !username) return null;
+          try { const s = await getDoc(this.profileRef(username)); return s.exists() ? s.data() : null; } catch { return null; }
+        },
+        subscribeProfile(username, cb) {
+          if (this.profUnsub) { this.profUnsub(); this.profUnsub = null; }
+          if (!this.enabled || !this.user || !username) return;
+          this.profUnsub = onSnapshot(this.profileRef(username), s => { if (s.exists()) cb(s.data()); }, () => {});
+        }
       };
-      window.RoomCloud.init();
+      window.RoomCloud.init().then(() => { if (window.App && window.App.onCloudReady) window.App.onCloudReady(); });
     } catch {
       window.RoomCloud = { enabled: false, init: async () => false, saveRoom: async () => false, patchRoom: async () => false, fetchRoom: async () => null, subscribe: () => {}, unsubscribe: () => {} };
     }
@@ -595,12 +609,13 @@
         return { username, password, games: 0, wins: 0, draftWins: 0, bestDraft: 0, auctionWins: 0, warWins: 0, titles: [], friends: [] };
       },
 
-      saveUser() {
+      saveUser(skipCloud = false) {
         if (!this.user) return;
         const users = loadJSON(LS_USERS, {});
         users[this.user.username] = this.user;
         saveJSON(LS_USERS, users);
         saveJSON(LS_SESSION, this.user.username);
+        if (!skipCloud) this.syncProfileToCloud();
       },
 
       showAuth() {
@@ -859,14 +874,71 @@
         this.render();
       },
 
+      onCloudReady() {
+        if (this.user) {
+          this.syncProfileToCloud();
+          window.RoomCloud.subscribeProfile(this.user.username, (remote) => {
+            if (!remote) return;
+            this.user.friends = Array.from(new Set([...(this.user.friends || []), ...(remote.friends || [])]));
+            this.user.friendRequests = remote.friendRequests || [];
+            this.saveUser(true);
+            if (this.tab === 'profile') this.render();
+          });
+        }
+        if (this.tab === 'draft' || this.tab === 'auction') this.render();
+      },
+
+      syncProfileToCloud() {
+        if (!this.user || !window.RoomCloud?.enabled) return;
+        const pub = {
+          username: this.user.username,
+          games: this.user.games || 0,
+          wins: this.user.wins || 0,
+          draftWins: this.user.draftWins || 0,
+          bestDraft: this.user.bestDraft || 0,
+          auctionWins: this.user.auctionWins || 0,
+          warWins: this.user.warWins || 0,
+          friends: this.user.friends || [],
+          friendRequests: this.user.friendRequests || []
+        };
+        window.RoomCloud.saveProfile(pub);
+      },
+
       onRoomUpdate(data) {
         if (!data) return;
         const wasLobby = this.room.status === 'lobby';
-        this.room = { ...data, isHost: this.room.isHost };
+        const isHost = this.room.isHost;
+        this.room = { ...data, isHost };
+
         if (wasLobby && data.status === 'started') {
           if (data.mode === 'draft' && this.draft.phase === 'lobby') this.startDraft(true);
-          if (data.mode === 'auction' && !this.auc.active && !this.auc.ended) this.startAuction(true);
+          if (data.mode === 'auction' && !this.auc.active && !this.auc.ended) this.applyRemoteAuction(data.aucState);
         }
+
+        // Real-time Draft Head-to-Head resolution when both friends finish
+        if (data.mode === 'draft' && this.draft.phase === 'waiting' && data.draftSubmissions) {
+          const opp = this.room.players.find(p => p.name !== this.user?.username);
+          if (opp && data.draftSubmissions[opp.name]) {
+            const oppSub = data.draftSubmissions[opp.name];
+            const oppSlots = {};
+            SKILLS.forEach(s => {
+              const hid = oppSub.slots?.[s.k];
+              oppSlots[s.k] = ROSTER.find(h => h.id === hid) || ROSTER[0];
+            });
+            this.draft.oppName = opp.name;
+            this.draft.oppSlots = oppSlots;
+            this.finalizeDraftReveal();
+            return;
+          }
+        }
+
+        // Real-time Auction state sync for ALL players in room
+        if (data.mode === 'auction' && data.aucState) {
+          this.applyRemoteAuction(data.aucState);
+          if (this.tab === 'auction') this.render();
+          return;
+        }
+
         if (this.tab === data.mode) this.render();
       },
 
@@ -998,7 +1070,38 @@
         return { active, bonus };
       },
 
-      finishDraft() {
+      async finishDraft() {
+        const d = this.draft;
+        const inOnlineRoom = this.room.code && this.room.mode === 'draft' && window.RoomCloud?.enabled;
+        const humanOpp = inOnlineRoom ? this.room.players.find(p => p.name !== this.user?.username && !p.isAI) : null;
+
+        if (humanOpp) {
+          const slotIds = {};
+          SKILLS.forEach(s => { slotIds[s.k] = d.slots[s.k]?.id || ROSTER[0].id; });
+          const mySub = { slots: slotIds, ts: Date.now() };
+          await window.RoomCloud.patchRoom(this.room.code, {
+            [`draftSubmissions.${this.user.username}`]: mySub
+          });
+          const latest = await window.RoomCloud.fetchRoom(this.room.code);
+          const oppSub = latest?.draftSubmissions?.[humanOpp.name];
+          if (oppSub && oppSub.slots) {
+            const oppSlots = {};
+            SKILLS.forEach(s => { oppSlots[s.k] = ROSTER.find(h => h.id === oppSub.slots[s.k]) || ROSTER[0]; });
+            d.oppName = humanOpp.name;
+            d.oppSlots = oppSlots;
+            this.finalizeDraftReveal();
+          } else {
+            d.phase = 'waiting';
+            d.oppName = humanOpp.name;
+            showToast(`Waiting for ${humanOpp.name} to finish drafting...`);
+            this.render();
+          }
+          return;
+        }
+        this.finalizeDraftReveal();
+      },
+
+      finalizeDraftReveal() {
         const d = this.draft;
         let myWins = 0, oppWins = 0, myTotal = this.getDraftSynergy(d.slots).bonus, oppTotal = 0;
         SKILLS.forEach(s => {
@@ -1098,6 +1201,17 @@
             </div>`;
         }
 
+        if (d.phase === 'waiting') {
+          return `
+            <div class="space-y-3 anim-up">
+              <div class="glass p-6 text-center border border-[#10B981]/50">
+                <div class="text-5xl mb-2 animate-pulse">⏳</div>
+                <h2 class="font-teko text-4xl text-white">WAITING FOR ${d.oppName.toUpperCase()}</h2>
+                <p class="text-xs text-slate-300 mt-1">Your 12 picks are locked in Room <b class="text-[#F5B700]">${this.room.code || ''}</b>. As soon as your friend finishes drafting, the real head-to-head comparison opens automatically on both phones!</p>
+              </div>
+            </div>`;
+        }
+
         const mySyn = this.getDraftSynergy(d.slots);
         let myWins = 0, oppWins = 0, myTotal = mySyn.bonus, oppTotal = 0;
         const rows = SKILLS.map(s => {
@@ -1160,13 +1274,55 @@
         return Math.max(0, team.purse - rem * 50);
       },
 
+      buildAucSyncPayload() {
+        const a = this.auc;
+        return {
+          active: a.active, ended: a.ended, accel: a.accel,
+          lotIdx: a.lotIdx, totalLots: a.totalLots,
+          heroId: a.hero?.id || null,
+          poolIds: a.pool.map(h => h.id),
+          unsoldIds: a.unsold.map(h => h.id),
+          lastSold: a.lastSold ? { heroId: a.lastSold.hero.id, buyer: a.lastSold.buyer, price: a.lastSold.price } : null,
+          bid: a.bid, leaderId: a.leaderId, timer: a.timer, state: a.state,
+          log: a.log,
+          teams: a.teams.map(t => ({
+            id: t.id, name: t.name, color: t.color, isAI: t.isAI, purse: t.purse,
+            squad: t.squad.map(c => ({ id: c.id, paid: c.paid || c.basePrice }))
+          }))
+        };
+      },
+
+      pushAuctionState() {
+        if (this.room.code && this.room.mode === 'auction' && window.RoomCloud?.enabled) {
+          window.RoomCloud.patchRoom(this.room.code, { aucState: this.buildAucSyncPayload() });
+        }
+      },
+
+      applyRemoteAuction(s) {
+        if (!s) return;
+        const findH = (id) => ROSTER.find(h => h.id === id);
+        const myName = this.user?.username;
+        const teams = (s.teams || []).map(t => ({
+          ...t,
+          squad: (t.squad || []).map(c => ({ ...(findH(c.id) || ROSTER[0]), paid: c.paid }))
+        }));
+        const myTeam = teams.find(t => !t.isAI && t.name === myName) || teams.find(t => !t.isAI) || teams[0];
+        this.auc = {
+          active: !!s.active, ended: !!s.ended, accel: !!s.accel,
+          lotIdx: s.lotIdx || 0, totalLots: s.totalLots || ROSTER.length,
+          hero: findH(s.heroId) || ROSTER[0],
+          pool: (s.poolIds || []).map(findH).filter(Boolean),
+          unsold: (s.unsoldIds || []).map(findH).filter(Boolean),
+          lastSold: s.lastSold ? { hero: findH(s.lastSold.heroId) || ROSTER[0], buyer: s.lastSold.buyer, price: s.lastSold.price } : null,
+          bid: s.bid || 0, leaderId: s.leaderId ?? null, timer: s.timer ?? this.aucCfg.timerSec,
+          handle: this.auc.handle, state: s.state || 'bidding', log: s.log || [],
+          squadTab: this.auc.squadTab || 'mine', humanId: myTeam ? myTeam.id : 0, teams
+        };
+      },
+
       startAuction(fromRoomSync = false) {
         SFX.init(); SFX.tap();
         this.syncAucCfgTeams();
-        if (this.room.code && this.room.mode === 'auction' && !fromRoomSync) {
-          this.room.status = 'started';
-          if (window.RoomCloud?.enabled) window.RoomCloud.patchRoom(this.room.code, { status: 'started' });
-        }
         const purseLakhs = this.aucCfg.purseCr * 100;
         const rp = (this.room.code && this.room.mode === 'auction' && this.room.players.length) ? this.room.players : null;
         const teams = this.aucCfg.teams.map((t, i) => ({
@@ -1174,14 +1330,21 @@
           purse: purseLakhs, squad: []
         }));
         const pool = [...ROSTER].sort(() => Math.random() - 0.5);
+        const myTeam = teams.find(t => !t.isAI && t.name === this.user?.username) || teams.find(t => !t.isAI) || teams[0];
         this.auc = {
           active: true, ended: false, teams, pool, unsold: [], accel: false,
           lotIdx: 0, totalLots: pool.length, hero: pool.pop(), lastSold: null,
           bid: 0, leaderId: null, timer: this.aucCfg.timerSec, handle: null,
           state: 'bidding', log: [`🔨 Auction live! ${teams.length} teams, ${this.aucCfg.squadSize} heroes each.`],
-          squadTab: 'mine', humanId: teams.find(t => !t.isAI)?.id ?? 0
+          squadTab: 'mine', humanId: myTeam ? myTeam.id : 0
         };
         this.auc.bid = this.auc.hero.basePrice;
+        if (this.room.code && this.room.mode === 'auction' && !fromRoomSync) {
+          this.room.status = 'started';
+          if (window.RoomCloud?.enabled) {
+            window.RoomCloud.patchRoom(this.room.code, { status: 'started', aucState: this.buildAucSyncPayload() });
+          }
+        }
         this.startAucTimer();
         this.render();
       },
@@ -1241,6 +1404,7 @@
         a.log.unshift(`YOU (${me.name}) bid ${formatCr(target)}`);
         a.log = a.log.slice(0, 6);
         SFX.bid();
+        this.pushAuctionState();
         this.render();
       },
 
@@ -1262,6 +1426,7 @@
           SFX.unsold();
         }
         a.log = a.log.slice(0, 6);
+        this.pushAuctionState();
         if (this.tab === 'auction') this.render();
 
         setTimeout(() => {
@@ -1286,6 +1451,7 @@
         this.auc.ended = true;
         SFX.win();
         this.unlockTitle('auction_king');
+        this.pushAuctionState();
         if (this.tab === 'auction') this.render();
       },
 
@@ -1775,12 +1941,43 @@
       /* =========================================================================
        * 13. PROFILE, 15 TITLES & FRIENDS (ZERO FAKE DEFAULT FRIENDS)
        * ========================================================================= */
-      addFriend() {
+      async addFriend() {
         const name = (document.getElementById('friend-input')?.value || '').trim().toLowerCase();
         if (name.length < 3) { showToast('Enter a valid username (3+ chars)'); return; }
         if (name === this.user.username) { showToast('Cannot add yourself'); return; }
         if (this.user.friends.includes(name)) { showToast('Already in friends list'); return; }
-        this.user.friends.push(name); this.saveUser(); SFX.bid(); showToast(`Added ${name}!`); this.render();
+        this.user.friends.push(name);
+        this.saveUser();
+        if (window.RoomCloud?.enabled) {
+          const target = await window.RoomCloud.fetchProfile(name);
+          if (target) {
+            const reqs = Array.from(new Set([...(target.friendRequests || []), this.user.username]));
+            await window.RoomCloud.saveProfile({ ...target, friendRequests: reqs });
+            showToast(`Friend request sent to ${name}!`);
+          } else {
+            showToast(`Added ${name} locally (online profile not found yet)`);
+          }
+        } else {
+          showToast(`Added ${name}!`);
+        }
+        SFX.bid();
+        this.render();
+      },
+
+      async acceptFriendReq(name) {
+        if (!this.user.friends.includes(name)) this.user.friends.push(name);
+        this.user.friendRequests = (this.user.friendRequests || []).filter(r => r !== name);
+        this.saveUser();
+        if (window.RoomCloud?.enabled) {
+          const sender = await window.RoomCloud.fetchProfile(name);
+          if (sender) {
+            const sFriends = Array.from(new Set([...(sender.friends || []), this.user.username]));
+            await window.RoomCloud.saveProfile({ ...sender, friends: sFriends });
+          }
+        }
+        SFX.win();
+        showToast(`${name} is now your friend!`);
+        this.render();
       },
 
       removeFriend(name) {
@@ -1813,6 +2010,7 @@
                 <input id="friend-input" type="text" placeholder="Add friend by username..." class="flex-1 bg-slate-900 border border-white/15 rounded-xl px-3 py-2 text-xs text-white outline-none" />
                 <button onclick="App.addFriend()" class="px-3.5 py-2 rounded-xl bg-[#00E5FF] text-slate-950 font-bold text-xs uppercase">Add</button>
               </div>
+              ${(u.friendRequests || []).length > 0 ? `<div class="space-y-1 pb-2 border-b border-white/10"><div class="text-[10px] font-bold uppercase text-[#F5B700]">Incoming Requests</div>${u.friendRequests.map(r => `<div class="flex items-center justify-between bg-amber-500/10 border border-[#F5B700]/40 rounded-xl px-3 py-1.5 text-xs"><span class="font-bold text-white">📩 ${r}</span><button onclick="App.acceptFriendReq('${r}')" class="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[10px] uppercase">Accept</button></div>`).join('')}</div>` : ''}
               ${u.friends.length === 0 ? `<div class="text-[11px] text-slate-400 text-center py-2">No friends added yet. Invite friends by username!</div>` : `<div class="space-y-1.5">${u.friends.map(f => `<div class="flex items-center justify-between bg-slate-900/90 border border-white/10 rounded-xl px-3 py-2 text-xs"><span class="font-bold text-white">👤 ${f}</span><button onclick="App.removeFriend('${f}')" class="text-[10px] text-rose-400 font-bold">Remove</button></div>`).join('')}</div>`}
             </div>
             <div class="glass p-3.5 space-y-2">
