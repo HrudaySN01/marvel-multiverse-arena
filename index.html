@@ -505,12 +505,41 @@
 
     let imgOverrides = loadJSON(LS_IMG_OVERRIDES, {});
 
+    const MCU_IMAGE_MAP = {
+      ironman: 'https://upload.wikimedia.org/wikipedia/en/4/47/Iron_Man_%28circa_2018%29.png',
+      cap: 'https://upload.wikimedia.org/wikipedia/en/b/bf/CaptainAmericaHughes.jpg',
+      thor: 'https://upload.wikimedia.org/wikipedia/en/3/3c/Chris_Hemsworth_as_Thor.jpg',
+      hulk: 'https://upload.wikimedia.org/wikipedia/en/a/aa/Hulk_%28circa_2019%29.png',
+      wanda: 'https://upload.wikimedia.org/wikipedia/en/9/97/Scarlet_Witch.jpg',
+      strange: 'https://upload.wikimedia.org/wikipedia/en/4/4f/Doctor_Strange_Vol_4_2_Textless.jpg',
+      spiderman: 'https://upload.wikimedia.org/wikipedia/en/2/21/Web_of_Spider-Man_Vol_1_129-1.png',
+      tchalla: 'https://upload.wikimedia.org/wikipedia/en/9/9f/Black_Panther_OS_Vol_1_2.png',
+      carol: 'https://upload.wikimedia.org/wikipedia/en/0/02/Carol_Danvers_%28circa_2019%29.png',
+      thanos: 'https://upload.wikimedia.org/wikipedia/en/c/cd/Thanos_Infinity_4.png',
+      loki_god: 'https://upload.wikimedia.org/wikipedia/en/4/4a/Tom_Hiddleston_as_Loki.jpg',
+      doom: 'https://upload.wikimedia.org/wikipedia/en/6/60/Doctor_Doom_%28circa_2019%29.jpg',
+      magneto: 'https://upload.wikimedia.org/wikipedia/en/e/e9/Magneto_%28Marvel_Comics_character%29.jpg',
+      wolverine: 'https://upload.wikimedia.org/wikipedia/en/5/5d/Wolverine_%28circa_2024%29.jpg',
+      deadpool: 'https://upload.wikimedia.org/wikipedia/en/2/23/Deadpool_%282016_poster%29.png',
+      natasha: 'https://upload.wikimedia.org/wikipedia/en/f/f6/Scarlett_Johansson_as_Black_Widow.jpg',
+      hawkeye: 'https://upload.wikimedia.org/wikipedia/en/9/99/Hawkeye_%28Clinton_Barton%29.png',
+      vision: 'https://upload.wikimedia.org/wikipedia/en/e/ea/Vision_%28Marvel_Comics%29.jpg',
+      antman: 'https://upload.wikimedia.org/wikipedia/en/7/75/Ant-Man_poster.jpg',
+      hela: 'https://upload.wikimedia.org/wikipedia/en/6/6f/Hela_%28Marvel_Comics%29.jpg',
+      ultron: 'https://upload.wikimedia.org/wikipedia/en/4/4f/Ultron2013.jpg',
+      galactus: 'https://upload.wikimedia.org/wikipedia/en/8/87/Galactus_2019.jpg',
+      surfer: 'https://upload.wikimedia.org/wikipedia/en/a/a3/Silver_Surfer_Vol_3_1.jpg',
+      reed: 'https://upload.wikimedia.org/wikipedia/en/4/46/Mister_Fantastic.png',
+      sue: 'https://upload.wikimedia.org/wikipedia/en/8/88/Invisible_Woman.png',
+      johnny: 'https://upload.wikimedia.org/wikipedia/en/c/c8/Human_Torch.jpg',
+      thing: 'https://upload.wikimedia.org/wikipedia/en/a/a3/Thing_v2_1_cover.jpg'
+    };
+
     function getHeroImgUrl(char) {
       if (!char) return '';
       if (imgOverrides[char.id]) return imgOverrides[char.id];
-      const bg = (char.c1 || '1e293b').replace('#', '');
-      const fg = (char.c2 || 'f5b700').replace('#', '');
-      return `https://placehold.co/240x240/${bg}/${fg}?text=${encodeURIComponent(char.name.split(' ')[0].toUpperCase())}`;
+      if (MCU_IMAGE_MAP[char.id]) return MCU_IMAGE_MAP[char.id];
+      return '';
     }
 
     function renderHeroArt(char, sizeClass = 'w-12 h-12', extraBorder = '') {
@@ -520,9 +549,9 @@
       return `
         <div class="${sizeClass} rounded-xl overflow-hidden shrink-0 relative bg-slate-900 ${extraBorder}">
           <div class="w-full h-full">${svg}</div>
-          <img src="${customUrl}" alt="${char.name}" loading="lazy" referrerpolicy="no-referrer"
-               class="absolute inset-0 w-full h-full object-cover"
-               onerror="this.style.display='none'" />
+          ${customUrl ? `<img src="${customUrl}" alt="${char.name}" loading="lazy" referrerpolicy="no-referrer"
+               class="absolute inset-0 w-full h-full object-cover object-top"
+               onerror="this.style.display='none'" />` : ''}
         </div>`;
     }
 
@@ -976,9 +1005,25 @@
           }
         }
 
-        // Real-time Auction state sync for ALL players in room
+        // Real-time Auction state sync (smooth: timer-only updates never re-render the whole page)
         if (data.mode === 'auction' && data.aucState) {
-          this.applyRemoteAuction(data.aucState);
+          const prev = this.auc;
+          const s = data.aucState;
+          const sameLotAndBid =
+            prev.active === !!s.active &&
+            prev.ended === !!s.ended &&
+            prev.state === (s.state || 'bidding') &&
+            prev.hero?.id === s.heroId &&
+            prev.bid === (s.bid || 0) &&
+            prev.leaderId === (s.leaderId ?? null) &&
+            prev.lotIdx === (s.lotIdx || 0);
+          if (sameLotAndBid) {
+            this.auc.timer = s.timer ?? this.auc.timer;
+            const el = document.getElementById('auc-sec');
+            if (el) el.textContent = `${this.auc.timer}s`;
+            return;
+          }
+          this.applyRemoteAuction(s);
           if (this.tab === 'auction') this.render();
           return;
         }
@@ -1405,11 +1450,14 @@
           const a = this.auc;
           if (!a.active || a.state !== 'bidding') { this.stopAucTimer(); return; }
           a.timer -= 1;
-          if (a.timer > 1 && a.timer % 2 === 0) this.runAiBid();
-          if (a.timer <= 0) { this.closeLot(); return; }
-          if (inOnlineAuc && this.room.isHost) this.pushAuctionState();
           const el = document.getElementById('auc-sec');
           if (el) el.textContent = `${a.timer}s`;
+          if (a.timer > 1 && a.timer % 2 === 0) this.runAiBid();
+          if (a.timer <= 0) { this.closeLot(); return; }
+          // Push ONLY timer tick in cloud so non-hosts stay smooth without full DOM re-render
+          if (inOnlineAuc && this.room.isHost) {
+            window.RoomCloud.patchRoom(this.room.code, { 'aucState.timer': a.timer });
+          }
         }, 1000);
       },
 
@@ -1457,6 +1505,8 @@
       },
 
       closeLot() {
+        if (this._lotClosing) return;
+        this._lotClosing = true;
         this.stopAucTimer();
         const a = this.auc; const h = a.hero;
         if (a.leaderId !== null) {
@@ -1489,6 +1539,7 @@
           }
           cur.lotIdx += 1; cur.hero = cur.pool.pop(); cur.bid = cur.hero.basePrice;
           cur.leaderId = null; cur.timer = this.aucCfg.timerSec; cur.state = 'bidding';
+          this._lotClosing = false;
           this.pushAuctionState();
           if (this.tab === 'auction') this.render();
           this.startAucTimer();
@@ -1496,6 +1547,7 @@
       },
 
       finishAuction() {
+        this._lotClosing = false;
         this.stopAucTimer();
         this.auc.active = false;
         this.auc.ended = true;
