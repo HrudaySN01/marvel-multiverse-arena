@@ -148,6 +148,50 @@
     ::-webkit-scrollbar { width: 4px; height: 4px; }
     ::-webkit-scrollbar-thumb { background: rgba(245,183,0,0.35); border-radius: 99px; }
     .safe-pb { padding-bottom: 84px; }
+  
+    /* --- ULTRA SUPERHERO VFX ANIMATIONS (v5) --- */
+    @keyframes lightningBolt {
+      0%, 100% { opacity: 0; }
+      10%, 30%, 50% { opacity: 1; filter: drop-shadow(0 0 12px #00E5FF) drop-shadow(0 0 24px #ffffff); }
+      20%, 40% { opacity: 0.25; }
+      75% { opacity: 0.9; }
+    }
+    .anim-lightning { animation: lightningBolt 0.85s ease-out forwards; }
+
+    @keyframes portalSpin {
+      0% { transform: scale(0.2) rotate(0deg); opacity: 0; }
+      35% { transform: scale(1.15) rotate(160deg); opacity: 1; }
+      75% { transform: scale(1) rotate(300deg); opacity: 0.95; }
+      100% { transform: scale(1.4) rotate(420deg); opacity: 0; }
+    }
+    .anim-portal { transform-origin: center; animation: portalSpin 0.95s ease-out forwards; }
+
+    @keyframes shockwave {
+      0% { r: 8; opacity: 1; stroke-width: 10; }
+      100% { r: 110; opacity: 0; stroke-width: 1; }
+    }
+    .anim-shockwave { animation: shockwave 0.75s cubic-bezier(0.1, 0.8, 0.2, 1) forwards; }
+
+    @keyframes flashScreen {
+      0% { opacity: 0; }
+      20% { opacity: 0.48; }
+      100% { opacity: 0; }
+    }
+    .anim-flash { animation: flashScreen 0.55s ease-out forwards; }
+
+    @keyframes slashCut {
+      0% { stroke-dashoffset: 320; opacity: 0; }
+      30% { opacity: 1; }
+      100% { stroke-dashoffset: 0; opacity: 0; }
+    }
+    .anim-slash { stroke-dasharray: 320; animation: slashCut 0.55s ease-out forwards; }
+
+    @keyframes arenaPulse {
+      0%, 100% { box-shadow: 0 0 22px rgba(230,36,41,0.28), inset 0 0 18px rgba(0,229,255,0.08); }
+      50% { box-shadow: 0 0 38px rgba(245,183,0,0.42), inset 0 0 26px rgba(16,185,129,0.16); }
+    }
+    .arena-glow { animation: arenaPulse 2.8s ease-in-out infinite; }
+
   </style>
 </head>
 <body class="antialiased selection:bg-amber-400 selection:text-black">
@@ -1651,7 +1695,8 @@
           let sz = r0.length;
           while (sz > 1) { const nxt = []; for (let i = 0; i < sz; i += 2) nxt.push({ t1: null, t2: null, winnerId: null, done: false }); rounds.push(nxt); sz = nxt.length; }
         }
-        this.war = { active: true, teams, rounds, curRound: 0, curMatch: 0, selA: [], selB: [], moveA: 'attack', moveB: 'guard', anim: null, log: [`⚔️ ${n}-Team War Bracket Started!`], mvp: null, champion: null };
+        const myTeamObj = teams.find(t => !t.isAI && t.name === this.user?.username) || teams.find(t => !t.isAI) || teams[0];
+        this.war = { active: true, myTeamId: myTeamObj ? myTeamObj.id : 0, eliminated: false, eliminatedBy: null, teams, rounds, curRound: 0, curMatch: 0, selA: [], selB: [], moveA: 'attack', moveB: 'guard', anim: null, log: [`⚔️ ${n}-Team War Bracket Started!`], mvp: null, champion: null };
         this.autoSelectWarStarters();
         this.go('war');
       },
@@ -1673,6 +1718,18 @@
 
       toggleWarSel(side, uid) {
         if (this.war.anim) return;
+        const info = this.getWarMatch();
+        if (info && info.tA && info.tB) {
+          const mySide = info.tA.id === this.war.myTeamId ? 'A' : (info.tB.id === this.war.myTeamId ? 'B' : null);
+          if (mySide && side !== mySide) {
+            showToast('You can only control your own team!');
+            return;
+          }
+          if (!mySide) {
+            showToast('You are spectating this match');
+            return;
+          }
+        }
         const k = side === 'A' ? 'selA' : 'selB';
         const arr = this.war[k];
         const idx = arr.indexOf(uid);
@@ -1689,6 +1746,98 @@
         const raidPct = heroes.length > enemies.length ? Math.min(25, (heroes.length - enemies.length) * 12) : 0;
         const movePct = move === 'attack' ? 15 : move === 'ultimate' ? 20 : 0;
         return { base, synPct, counterPct, raidPct, movePct, total: Math.round(base * (1 + (synPct + counterPct + raidPct + movePct) / 100)) };
+      },
+
+      getHeroVFX(heroes, isKO) {
+        const ids = heroes.map(h => h.id);
+        const roles = heroes.map(h => h.role);
+        if (ids.includes('thor') || ids.includes('odin')) {
+          return {
+            type: 'lightning', color: '#00E5FF', flash: 'rgba(0,229,255,0.45)',
+            word: isKO ? 'THUNDER KO!' : 'MJOLNIR STRIKE!',
+            svg: `<polyline points="55,5 120,42 95,55 180,62 155,78 265,58 310,115" fill="none" stroke="#ffffff" stroke-width="5" class="anim-lightning"/>
+                  <polyline points="55,5 120,42 95,55 180,62 155,78 265,58 310,115" fill="none" stroke="#00E5FF" stroke-width="11" opacity="0.7" class="anim-lightning"/>`
+          };
+        }
+        if (ids.includes('ironman') || ids.includes('warmachine') || ids.includes('ultron') || roles.includes('Tech')) {
+          return {
+            type: 'repulsor', color: '#00E5FF', flash: 'rgba(245,183,0,0.35)',
+            word: isKO ? 'UNIBEAM KO!' : 'REPULSOR BLAST!',
+            svg: `<circle cx="70" cy="60" r="14" fill="#00E5FF" class="anim-flash"/>
+                  <line x1="70" y1="60" x2="295" y2="60" stroke="#00E5FF" stroke-width="16" stroke-linecap="round" class="anim-beam"/>
+                  <line x1="70" y1="60" x2="295" y2="60" stroke="#ffffff" stroke-width="6" stroke-linecap="round" class="anim-beam"/>
+                  <circle cx="290" cy="60" r="10" fill="none" stroke="#F5B700" class="anim-shockwave"/>`
+          };
+        }
+        if (ids.includes('wanda')) {
+          return {
+            type: 'chaos', color: '#E62429', flash: 'rgba(230,36,41,0.45)',
+            word: isKO ? 'NO MORE!' : 'CHAOS HEX!',
+            svg: `<circle cx="180" cy="60" r="12" fill="none" stroke="#E62429" class="anim-shockwave"/>
+                  <circle cx="180" cy="60" r="18" fill="none" stroke="#fca5a5" stroke-width="3" stroke-dasharray="10 6" class="anim-portal"/>
+                  <line x1="60" y1="60" x2="300" y2="60" stroke="#E62429" stroke-width="14" stroke-linecap="round" class="anim-beam"/>`
+          };
+        }
+        if (ids.includes('strange') || ids.includes('strange_sup')) {
+          return {
+            type: 'portal', color: '#F5B700', flash: 'rgba(245,183,0,0.4)',
+            word: isKO ? 'PORTAL KO!' : 'MIRROR REALM!',
+            svg: `<g transform="translate(180,60)"><circle r="44" fill="none" stroke="#F5B700" stroke-width="5" stroke-dasharray="14 6" class="anim-portal"/><circle r="28" fill="none" stroke="#f97316" stroke-width="3" stroke-dasharray="8 5" class="anim-portal"/></g>
+                  <line x1="70" y1="60" x2="290" y2="60" stroke="#F5B700" stroke-width="10" class="anim-beam"/>`
+          };
+        }
+        if (ids.includes('doom') || ids.includes('loki_god') || ids.includes('hela')) {
+          return {
+            type: 'doom', color: '#10B981', flash: 'rgba(16,185,129,0.42)',
+            word: isKO ? 'DOOMSDAY!' : 'ARCANE WRATH!',
+            svg: `<polyline points="60,60 120,30 165,85 220,30 300,60" fill="none" stroke="#10B981" stroke-width="10" stroke-linecap="round" class="anim-lightning"/>
+                  <circle cx="180" cy="60" r="10" fill="none" stroke="#10B981" class="anim-shockwave"/>`
+          };
+        }
+        if (ids.includes('hulk') || ids.includes('thing') || roles.includes('Brute')) {
+          return {
+            type: 'smash', color: '#4ade80', flash: 'rgba(74,222,128,0.4)',
+            word: isKO ? 'SMASHED!' : 'GAMMA SMASH!',
+            svg: `<circle cx="180" cy="60" r="10" fill="none" stroke="#4ade80" class="anim-shockwave"/>
+                  <circle cx="180" cy="60" r="6" fill="none" stroke="#F5B700" class="anim-shockwave"/>`
+          };
+        }
+        if (ids.includes('wolverine') || ids.includes('deadpool') || ids.includes('gorr')) {
+          return {
+            type: 'slash', color: '#f8fafc', flash: 'rgba(230,36,41,0.38)',
+            word: isKO ? 'BERSERKER KO!' : 'ADAMANTIUM SLASH!',
+            svg: `<line x1="90" y1="15" x2="270" y2="105" stroke="#ffffff" stroke-width="6" class="anim-slash"/>
+                  <line x1="105" y1="10" x2="285" y2="100" stroke="#e2e8f0" stroke-width="5" class="anim-slash"/>
+                  <line x1="75" y1="22" x2="255" y2="112" stroke="#E62429" stroke-width="5" class="anim-slash"/>`
+          };
+        }
+        if (ids.includes('galactus') || ids.includes('franklin') || ids.includes('sentry') || ids.includes('jean') || roles.includes('Cosmic')) {
+          return {
+            type: 'cosmic', color: '#e879f9', flash: 'rgba(168,85,247,0.48)',
+            word: isKO ? 'SUPERNOVA KO!' : 'POWER COSMIC!',
+            svg: `<circle cx="180" cy="60" r="12" fill="none" stroke="#e879f9" class="anim-shockwave"/>
+                  <line x1="55" y1="60" x2="305" y2="60" stroke="#A855F7" stroke-width="20" stroke-linecap="round" class="anim-beam"/>
+                  <line x1="55" y1="60" x2="305" y2="60" stroke="#ffffff" stroke-width="7" stroke-linecap="round" class="anim-beam"/>`
+          };
+        }
+        return {
+          type: 'beam', color: '#00E5FF', flash: 'rgba(0,229,255,0.32)',
+          word: isKO ? 'KO!' : 'CLASH!',
+          svg: `<line x1="70" y1="60" x2="290" y2="60" stroke="#00E5FF" stroke-width="14" stroke-linecap="round" class="anim-beam"/>
+                <circle cx="180" cy="60" r="10" fill="none" stroke="#F5B700" class="anim-shockwave"/>`
+        };
+      },
+
+      getFinalStandings() {
+        const w = this.war;
+        return w.teams.map(t => {
+          const totalKos = t.squad.reduce((s, h) => s + (h.kos || 0), 0);
+          const totalDmg = t.squad.reduce((s, h) => s + (h.dmg || 0), 0);
+          const avgWp = t.squad.reduce((s, h) => s + h.wp, 0) / Math.max(1, t.squad.length);
+          const isChamp = w.champion && t.id === w.champion.id;
+          const rawScore = (isChamp ? 96 : Math.min(94, Math.round(74 + avgWp / 48 + totalKos * 2)));
+          return { name: t.name, color: t.color, isChamp, kos: totalKos, dmg: totalDmg, rating: rawScore, alive: t.squad.filter(h => !h.ko).length };
+        }).sort((a, b) => (b.isChamp - a.isChamp) || (b.rating - a.rating) || (b.kos - a.kos));
       },
 
       executeWarClash() {
@@ -1716,7 +1865,8 @@
         hA.forEach(h => { h.hp = Math.max(0, h.hp - perA); if (h.hp <= 0) { h.ko = true; kos.push(h.name); hB[0].kos++; } });
         hA[0].dmg += dmgToB; hB[0].dmg += dmgToA;
 
-        w.anim = { word: kos.length ? 'KO!' : 'CLASH!', color: powA >= powB ? '#00E5FF' : '#E62429' };
+        const vfx = this.getHeroVFX(powA >= powB ? hA : hB, kos.length > 0);
+        w.anim = { word: vfx.word, color: vfx.color, flash: vfx.flash, svg: vfx.svg };
         w.log.unshift(`${hA.map(x=>x.name).join('+')} (${dmgToB}) vs ${hB.map(x=>x.name).join('+')} (${dmgToA}) ${rpsNote} ${kos.length?'• 💀 '+kos.join(', '):''}`);
         w.log = w.log.slice(0, 12);
         SFX.beam(); setTimeout(() => SFX.boom(), 260);
@@ -1747,7 +1897,13 @@
         const aAlive = tA.squad.some(h => !h.ko); const bAlive = tB.squad.some(h => !h.ko);
         if (!aAlive || !bAlive) {
           const winner = aAlive ? tA : tB;
+          const loser = aAlive ? tB : tA;
           m.winnerId = winner.id; m.done = true;
+          if (loser.id === w.myTeamId) {
+            w.eliminated = true;
+            w.eliminatedBy = winner.name;
+            SFX.boom();
+          }
           winner.squad.forEach(h => { h.ko = false; h.hp = Math.min(h.maxHp, Math.max(Math.round(h.maxHp * 0.65), h.hp + Math.round(h.maxHp * 0.3))); });
           w.log.unshift(`🏆 ${winner.name} advances!`);
           if (w.curRound + 1 < w.rounds.length) {
@@ -1797,6 +1953,21 @@
               </div>
             </div>`;
         }
+        if (w.eliminated && !w.champion) {
+          return `
+            <div class="space-y-3 anim-up">
+              <div class="glass p-6 text-center border-2 border-rose-500/70">
+                <div class="text-6xl">💀</div>
+                <div class="text-[10px] font-bold uppercase tracking-[0.24em] text-rose-400 mt-1">Eliminated From War</div>
+                <div class="font-teko text-5xl text-white leading-none mt-1">YOU ARE OUT!</div>
+                <p class="text-xs text-slate-300 mt-2">Your squad was knocked out by <b class="text-amber-300">${w.eliminatedBy || 'your opponent'}</b>.</p>
+                <div class="grid grid-cols-2 gap-2 mt-4">
+                  <button onclick="App.go('auction')" class="py-2.5 rounded-xl bg-white/10 border border-white/20 text-xs font-bold text-white uppercase">🔨 New Auction</button>
+                  <button onclick="App.war.eliminated=false;App.quickSimWarMatch();" class="py-2.5 rounded-xl bg-[#E62429] text-white text-xs font-bold uppercase">👀 Sim Rest</button>
+                </div>
+              </div>
+            </div>`;
+        }
         if (w.champion) {
           return `
             <div class="space-y-3 anim-up">
@@ -1814,6 +1985,30 @@
                     <div class="text-xs text-[#F5B700] font-bold">${w.mvp.kos} KOs • ${w.mvp.dmg} DMG (${w.mvp.teamName})</div>
                   </div>
                 </div>` : ''}
+              <div class="glass p-3.5 border border-white/15 space-y-2">
+                <div class="text-xs font-bold uppercase tracking-wider text-[#00E5FF]">Final Rankings &amp; Ratings</div>
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left text-[11px] border-collapse">
+                    <thead>
+                      <tr class="border-b border-white/15 text-slate-400 uppercase text-[9px]">
+                        <th class="py-1.5 px-1">Rank</th>
+                        <th class="py-1.5 px-1">Team</th>
+                        <th class="py-1.5 px-1 text-center">Rating</th>
+                        <th class="py-1.5 px-1 text-right">KOs / DMG</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      ${this.getFinalStandings().map((row, idx) => `
+                        <tr class="border-b border-white/5 ${idx===0 ? 'bg-amber-500/15 font-bold' : ''}">
+                          <td class="py-2 px-1 ${idx===0 ? 'text-[#F5B700]' : 'text-slate-300'}">${idx===0?'🥇 1st':idx===1?'🥈 2nd':idx===2?'🥉 3rd':(idx+1)+'th'}</td>
+                          <td class="py-2 px-1 text-white">${row.name}</td>
+                          <td class="py-2 px-1 text-center font-bold text-[#10B981]">${row.rating}/100</td>
+                          <td class="py-2 px-1 text-right text-slate-300">${row.kos} / ${row.dmg}</td>
+                        </tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
               <button onclick="App.war.active=false;App.quickDemoWar();" class="w-full py-3 rounded-2xl bg-gradient-to-r from-[#E62429] to-[#F5B700] text-white font-teko text-3xl tracking-wider">🔄 NEW WAR</button>
             </div>`;
         }
@@ -1836,8 +2031,8 @@
               }).join('')).join('')}
             </div>
 
-            <div class="glass p-3 relative overflow-hidden">
-              ${w.anim ? `<svg class="absolute inset-0 w-full h-full pointer-events-none z-20" viewBox="0 0 360 120" preserveAspectRatio="none"><line x1="70" y1="60" x2="290" y2="60" stroke="${w.anim.color}" stroke-linecap="round" class="anim-beam" /></svg><div class="comic-pop font-teko text-5xl font-bold text-[#F5B700]">${w.anim.word}</div>` : ''}
+            <div class="glass p-3.5 relative overflow-hidden arena-glow border border-amber-400/35">
+              ${w.anim ? `<div class="absolute inset-0 pointer-events-none z-10 anim-flash" style="background:${w.anim.flash}"></div><svg class="absolute inset-0 w-full h-full pointer-events-none z-20" viewBox="0 0 360 120" preserveAspectRatio="none">${w.anim.svg}</svg><div class="comic-pop font-teko text-5xl font-bold" style="color:${w.anim.color}">${w.anim.word}</div>` : ''}
               <div class="grid grid-cols-3 items-center gap-2 text-center relative z-10">
                 <div class="${w.anim?'lunge-r':''}">
                   <div class="flex -space-x-2.5 justify-center">${hA.slice(0,3).map(h=>renderHeroArt(h,'w-10 h-10')).join('')}</div>
@@ -1871,15 +2066,18 @@
             </div>
 
             <div class="grid grid-cols-2 gap-2">
-              ${[['A',tA,w.selA,'sel-a','text-[#00E5FF]'],['B',tB,w.selB,'sel-b','text-[#E62429]']].map(([side,team,selArr,selCls,txtCol]) => `
+              ${[['A',tA,w.selA,'sel-a','text-[#00E5FF]'],['B',tB,w.selB,'sel-b','text-[#E62429]']].map(([side,team,selArr,selCls,txtCol]) => {
+                const isMine = team.id === w.myTeamId;
+                return `
                 <div class="space-y-1.5">
-                  <div class="text-[10px] font-bold uppercase ${txtCol} truncate px-1">${team.name}</div>
+                  <div class="text-[10px] font-bold uppercase ${txtCol} truncate px-1">${isMine ? '👑 YOURS • ' : '🔒 '}${team.name}</div>
                   ${team.squad.map(h => {
                     const sel = selArr.includes(h.uid);
                     const hpPct = Math.max(0, Math.round((h.hp / h.maxHp) * 100));
-                    return `<button onclick="App.toggleWarSel('${side}','${h.uid}')" class="w-full text-left p-1.5 rounded-xl transition ${TIER_CLS[h.tier]} ${sel?selCls:''} ${h.ko?'ko-dim':''}"><div class="flex items-center gap-1.5">${renderHeroArt(h,'w-8 h-8')}<div class="min-w-0 flex-1"><div class="text-[10px] font-bold text-white truncate">${h.name}</div><div class="text-[9px] text-[#F5B700] font-bold">WP ${h.wp} • ${h.role}</div></div></div><div class="h-1 bg-black/60 rounded-full overflow-hidden mt-1"><div class="h-full ${hpPct>50?'bg-emerald-400':hpPct>25?'bg-amber-400':'bg-rose-500'}" style="width:${hpPct}%"></div></div></button>`;
+                    return `<button onclick="App.toggleWarSel('${side}','${h.uid}')" class="w-full text-left p-1.5 rounded-xl transition ${TIER_CLS[h.tier]} ${sel?selCls:''} ${h.ko?'ko-dim':''} ${!isMine && !h.ko ? 'opacity-85 cursor-not-allowed' : ''}"><div class="flex items-center gap-1.5">${renderHeroArt(h,'w-8 h-8')}<div class="min-w-0 flex-1"><div class="text-[10px] font-bold text-white truncate">${h.name}</div><div class="text-[9px] text-[#F5B700] font-bold">WP ${h.wp} • ${h.role}</div></div></div><div class="h-1 bg-black/60 rounded-full overflow-hidden mt-1"><div class="h-full ${hpPct>50?'bg-emerald-400':hpPct>25?'bg-amber-400':'bg-rose-500'}" style="width:${hpPct}%"></div></div></button>`;
                   }).join('')}
-                </div>`).join('')}
+                </div>`;
+              }).join('')}
             </div>
 
             <div class="glass p-2.5 text-[10px] text-slate-300 max-h-24 overflow-y-auto space-y-0.5">
