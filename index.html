@@ -1355,12 +1355,15 @@
 
       startAucTimer() {
         this.stopAucTimer();
+        const inOnlineAuc = this.room.code && this.room.mode === 'auction' && window.RoomCloud?.enabled;
+        if (inOnlineAuc && !this.room.isHost) return; // Only host runs the single authoritative clock
         this.auc.handle = setInterval(() => {
           const a = this.auc;
           if (!a.active || a.state !== 'bidding') { this.stopAucTimer(); return; }
           a.timer -= 1;
           if (a.timer > 1 && a.timer % 2 === 0) this.runAiBid();
           if (a.timer <= 0) { this.closeLot(); return; }
+          if (inOnlineAuc && this.room.isHost) this.pushAuctionState();
           const el = document.getElementById('auc-sec');
           if (el) el.textContent = `${a.timer}s`;
         }, 1000);
@@ -1383,6 +1386,7 @@
             a.log.unshift(`${t.name} bid ${formatCr(target)}`);
             a.log = a.log.slice(0, 6);
             SFX.bid();
+            this.pushAuctionState();
             if (this.tab === 'auction') this.render();
             break;
           }
@@ -1430,16 +1434,18 @@
         if (this.tab === 'auction') this.render();
 
         setTimeout(() => {
-          if (!a.active) return;
-          if (a.teams.every(t => t.squad.length >= this.aucCfg.squadSize)) { this.finishAuction(); return; }
-          if (a.pool.length === 0) {
-            if (a.unsold.length > 0 && a.teams.some(t => t.squad.length < this.aucCfg.squadSize)) {
-              a.accel = true; a.pool = [...a.unsold].sort(() => Math.random() - 0.5); a.unsold = [];
-              a.log.unshift('🔥 UNSOLD RE-AUCTION ROUND!');
+          const cur = this.auc;
+          if (!cur.active) return;
+          if (cur.teams.every(t => t.squad.length >= this.aucCfg.squadSize)) { this.finishAuction(); return; }
+          if (cur.pool.length === 0) {
+            if (cur.unsold.length > 0 && cur.teams.some(t => t.squad.length < this.aucCfg.squadSize)) {
+              cur.accel = true; cur.pool = [...cur.unsold].sort(() => Math.random() - 0.5); cur.unsold = [];
+              cur.log.unshift('🔥 UNSOLD RE-AUCTION ROUND!');
             } else { this.finishAuction(); return; }
           }
-          a.lotIdx += 1; a.hero = a.pool.pop(); a.bid = a.hero.basePrice;
-          a.leaderId = null; a.timer = this.aucCfg.timerSec; a.state = 'bidding';
+          cur.lotIdx += 1; cur.hero = cur.pool.pop(); cur.bid = cur.hero.basePrice;
+          cur.leaderId = null; cur.timer = this.aucCfg.timerSec; cur.state = 'bidding';
+          this.pushAuctionState();
           if (this.tab === 'auction') this.render();
           this.startAucTimer();
         }, 1100);
